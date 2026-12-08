@@ -1,0 +1,285 @@
+import torch
+from torch import nn
+import torch.nn.functional as F
+from Models.AbsolutePositionalEncoding import tAPE, LearnablePositionalEncoding
+from Models.Attention import Attention, Attention_Rel_Scl, Attention_Rel_Vec
+
+
+def count_parameters(model):
+    return sum(p.numel() for p in model.parameters() if p.requires_grad)
+
+
+def model_factory(config):
+    net_type = config['Net_Type']
+    if isinstance(net_type, (list, tuple)):
+        net_type = net_type[0]  # Older saved configurations used a one-element list.
+    model_class = Transformer if net_type == 'T' else PatchMTSC
+    return model_class(config, num_classes=config['num_labels'])
+
+
+class Transformer(nn.Module):
+    def __init__(self, config, num_classes):
+        super().__init__()
+        channel_size, seq_len = config['Data_shape'][1], config['Data_shape'][2]
+        emb_size = config['emb_size']
+        num_heads = config['num_heads']
+        dim_ff = config['dim_ff']
+        if emb_size % num_heads != 0:
+            raise ValueError('Embedding width must be divisible by --num_heads.')
+        self.Fix_pos_encode = config['Fix_pos_encode']
+        self.Rel_pos_encode = config['Rel_pos_encode']
+        self.embed_layer = nn.Sequential(
+            nn.Linear(channel_size, emb_size),
+            nn.LayerNorm(emb_size, eps=1e-5)
+        )
+
+        if self.Fix_pos_encode == 'tAPE':
+            self.Fix_Position = tAPE(emb_size, dropout=config['dropout'], max_len=seq_len)
+        elif config['Fix_pos_encode'] == 'Learn':
+            self.Fix_Position = LearnablePositionalEncoding(emb_size, dropout=config['dropout'], max_len=seq_len)
+
+        self.LayerNorm1 = nn.LayerNorm(emb_size, eps=1e-5)
+        self.LayerNorm2 = nn.LayerNorm(emb_size, eps=1e-5)
+        if self.Rel_pos_encode == 'eRPE':
+            self.attention_layer = Attention_Rel_Scl(emb_size, num_heads, seq_len)
+        elif self.Rel_pos_encode == 'Vector':
+            self.attention_layer = Attention_Rel_Vec(emb_size, num_heads, seq_len)
+        else:
+            self.attention_layer = Attention(emb_size, num_heads)
+
+        self.FeedForward = nn.Sequential(
+            nn.Linear(emb_size, dim_ff),
+            nn.ReLU(),
+            nn.Dropout(config['dropout']),
+            nn.Linear(dim_ff, emb_size),
+            nn.Dropout(config['dropout']))
+
+        self.gap = nn.AdaptiveAvgPool1d(1)
+        self.flatten = nn.Flatten()
+        self.out = nn.Linear(emb_size, num_classes)
+
+    def forward(self, x):
+        x_src = self.embed_layer(x.permute(0, 2, 1))
+        if self.Fix_pos_encode != 'None':
+            x_src = self.Fix_Position(x_src)
+        att = x_src + self.attention_layer(x_src)
+        att = self.LayerNorm1(att)
+        out = att + self.FeedForward(att)
+        out = self.LayerNorm2(out)
+
+        out = out.permute(0, 2, 1)
+        out = self.gap(out)
+        out = self.flatten(out)
+        out = self.out(out)
+
+        return out
+
+
+class MultiReceptiveFieldConv(nn.Module):
+    """Parallel temporal convolutions with a shared output-channel budget."""
+
+    def __init__(self, out_channels):
+        super().__init__()
+        dilations = (1, 2, 4)
+        channels_per_branch, remainder = divmod(out_channels, len(dilations))
+        self.branches = nn.ModuleList([
+            nn.Conv2d(
+                1,
+                channels_per_branch + int(index < remainder),
+                kernel_size=(1, 3),
+                padding=(0, dilation),
+                dilation=(1, dilation),
+                bias=False,
+            )
+            for index, dilation in enumerate(dilations)
+        ])
+
+    def forward(self, x):
+        return torch.cat([branch(x) for branch in self.branches], dim=1)
+
+
+class PatchMTSC(nn.Module):
+    def __init__(self, config, num_classes):
+        super().__init__()
+        channel_size, seq_len = config['Data_shape'][1], config['Data_shape'][2]
+        emb_size = config['emb_size']
+        patch_width = config['d_model_patch']
+        num_heads = config['num_heads']
+        dim_ff = config['dim_ff']
+        if patch_width % num_heads != 0:
+            raise ValueError('--d_model_patch must be divisible by --num_heads.')
+        self.Fix_pos_encode = config['Fix_pos_encode']
+        self.Rel_pos_encode = config['Rel_pos_encode']
+
+        self.patch_len = config['patch_len']
+        self.stride = config['stride']
+        self.padding_patch = config['padding_patch']
+        padded_length = seq_len
+        if self.padding_patch == 'end':
+            self.padding_patch_layer = nn.ReplicationPad1d((0, self.stride))
+            padded_length += self.stride
+        if self.patch_len > padded_length:
+            raise ValueError(f'Patch length {self.patch_len} exceeds the padded sequence length {padded_length}.')
+        patch_num = (padded_length - self.patch_len) // self.stride + 1
+
+        temporal_channels = emb_size * 4
+        self.embed_layer = nn.Sequential(
+            MultiReceptiveFieldConv(temporal_channels),
+            nn.BatchNorm2d(temporal_channels),
+            nn.GELU(),
+        )
+
+        self.embed_layer2 = nn.Sequential(
+            nn.Conv2d(temporal_channels, emb_size, kernel_size=(channel_size, 1)),
+            nn.BatchNorm2d(emb_size),
+            nn.GELU(),
+        )
+
+        self.W_P = nn.Linear(patch_num, patch_width)
+
+        if self.Fix_pos_encode == 'tAPE':
+            self.Fix_Position = tAPE(patch_width, dropout=config['dropout'], max_len=self.patch_len)
+        elif self.Fix_pos_encode == 'Learn':
+            self.Fix_Position = LearnablePositionalEncoding(
+                patch_width, dropout=config['dropout'], max_len=self.patch_len
+            )
+
+        if self.Rel_pos_encode == 'eRPE':
+            self.attention_layer = Attention_Rel_Scl(patch_width, num_heads, self.patch_len)
+        elif self.Rel_pos_encode == 'Vector':
+            self.attention_layer = Attention_Rel_Vec(patch_width, num_heads, self.patch_len)
+        else:
+            self.attention_layer = Attention(patch_width, num_heads)
+
+        self.LayerNorm = nn.LayerNorm(patch_width, eps=1e-5)
+        self.LayerNorm2 = nn.LayerNorm(patch_width, eps=1e-5)
+        self.FeedForward = nn.Sequential(
+            nn.Linear(patch_width, dim_ff),
+            nn.ReLU(),
+            nn.Dropout(config['dropout']),
+            nn.Linear(dim_ff, patch_width),
+            nn.Dropout(config['dropout']),
+        )
+
+        self.MPNN1 = GraphConvpoolMPNN_block_v6(patch_width)
+        self.MPNN2 = GraphConvpoolMPNN_block_v6(patch_width)
+        self.pap = PAP(1, config['pap_dropout'])
+        self.out = nn.Linear(emb_size * 2 * patch_width, num_classes)
+
+    def forward(self, x):
+        x = x.unsqueeze(1)
+        x_src = self.embed_layer(x)
+        x_src = self.embed_layer2(x_src).squeeze(2)
+        if self.padding_patch == 'end':
+            x_src = self.padding_patch_layer(x_src)
+        x_src = x_src.unfold(dimension=-1, size=self.patch_len, step=self.stride)
+        n_vars = x_src.shape[1]
+        x_src = torch.reshape(x_src, (x_src.shape[0] * x_src.shape[1], x_src.shape[2], x_src.shape[3]))
+        # Materialize overlapping patch views before the linear layer on MPS.
+        x_src = x_src.permute(0, 2, 1).contiguous()
+        x_src = self.W_P(x_src)
+
+        if self.Fix_pos_encode != 'None':
+            x_src_pos = self.Fix_Position(x_src)
+            att = x_src + self.attention_layer(x_src_pos)
+        else:
+            att = x_src + self.attention_layer(x_src)
+        att = self.LayerNorm(att)
+        out = att + self.FeedForward(att)
+        out = self.LayerNorm2(out)
+        gc_input = out
+
+        MPNN_output1 = self.MPNN1(gc_input)
+        MPNN_output2 = self.MPNN2(gc_input)
+
+        MPNN_pap1 = self.pap(MPNN_output1)
+        MPNN_pap2 = self.pap(MPNN_output2)
+
+        features = torch.cat([MPNN_pap1, MPNN_pap2], -1)
+
+        out = torch.reshape(features, (-1, n_vars*features.shape[-1]))
+
+        out = self.out(out)
+
+        return out
+
+
+class Dot_Graph_Construction_weights(nn.Module):
+    def __init__(self, input_dim):
+        super().__init__()
+        self.mapping = nn.Linear(input_dim, input_dim)
+
+    def forward(self, node_features):
+        node_features = self.mapping(node_features)
+        node_features_1 = torch.transpose(node_features, 1, 2)
+
+        Adj = torch.bmm(node_features, node_features_1)
+
+        eyes_like = torch.eye(Adj.size(-1), device=Adj.device, dtype=Adj.dtype)
+        eyes_like_inf = eyes_like * 1e8
+        Adj = F.leaky_relu(Adj - eyes_like_inf)
+        Adj = F.softmax(Adj, dim=-1)
+        Adj = Adj + eyes_like
+
+        return Adj
+
+class MPNN_mk_v2(nn.Module):
+    def __init__(self, input_dimension, outpuut_dinmension, k):
+        super(MPNN_mk_v2, self).__init__()
+        self.way_multi_field = 'sum'
+        self.k = k
+        theta = []
+        for kk in range(self.k):
+            theta.append(nn.Linear(input_dimension, outpuut_dinmension))
+        self.theta = nn.ModuleList(theta)
+        self.bn1 = nn.BatchNorm1d(outpuut_dinmension)
+
+    def forward(self, X, A):
+        GCN_output_ = []
+        for kk in range(self.k):
+            if kk == 0:
+                A_ = A
+            else:
+                A_ = torch.bmm(A_,A)
+            out_k = self.theta[kk](torch.bmm(A_,X))
+            GCN_output_.append(out_k)
+
+        if self.way_multi_field == 'cat':
+            GCN_output_ = torch.cat(GCN_output_, -1)
+
+        elif self.way_multi_field == 'sum':
+            GCN_output_ = sum(GCN_output_)
+
+        GCN_output_ = torch.transpose(GCN_output_, -1, -2)
+        GCN_output_ = self.bn1(GCN_output_)
+        GCN_output_ = torch.transpose(GCN_output_, -1, -2)
+
+        return F.leaky_relu(GCN_output_)
+
+
+class GraphConvpoolMPNN_block_v6(nn.Module):
+    def __init__(self, embedding_size):
+        super().__init__()
+        self.graph_construction = Dot_Graph_Construction_weights(embedding_size)
+        self.BN = nn.BatchNorm1d(embedding_size)
+        self.MPNN = MPNN_mk_v2(embedding_size, embedding_size, k=1)
+
+    def forward(self, x):
+        adjacency = self.graph_construction(x)
+        nodes = self.BN(x.transpose(1, 2)).transpose(1, 2)
+        return self.MPNN(nodes, adjacency)
+
+
+class PAP(nn.Module):
+    def __init__(self, pap_dim, dropout_ratio):
+
+        super(PAP, self).__init__()
+        self.pap_dim = pap_dim
+        self.dropout = nn.Dropout(p=dropout_ratio, inplace=False)
+
+    def forward(self, X):
+
+        out = torch.mean(X, self.pap_dim)
+        out = self.dropout(out)
+
+        return out

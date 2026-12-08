@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+/Results/
+/summary/
+/Dataset/UEA/
+/Dataset/Segmentation/**/*.npy
