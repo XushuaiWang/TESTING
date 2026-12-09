@@ -36,6 +36,12 @@ With `--runs_number True`, the program processes all 30 UEA datasets and downloa
 
 PatchMTSC uses three parallel width-3 temporal convolutions with dilation rates of 1, 2, and 4, giving receptive fields of 3, 5, and 9 time steps. The branches share the `4 × emb_size` output channels and concatenate their features before batch normalization, GELU, and cross-channel convolution. Train new checkpoints for this architecture because its temporal convolution weights use a different layout.
 
+## Multi-order MPNN
+
+Both MPNN branches build a graph from the cosine similarities of projected patch nodes. Neighbor weights use a row-wise softmax of cosine similarity divided by `--graph_temperature` (default 0.2), and a unit self-loop is added after normalization. Set a smaller positive temperature to concentrate weight on more similar neighbors.
+
+Each branch aggregates orders 1 through `--mpnn_order`. Starting with the first-order messages, each higher order propagates the previous messages through the row-normalized adjacency. The branch sums independently projected messages from all orders before patch average pooling. Use `--mpnn_order 1` for the first-order model. Loading a lower-order checkpoint initializes the extra projections to zero.
+
 ## Training and results
 
 Validation runs every `--val_interval` epochs and at the final epoch. `--key_metric` selects the best validation checkpoint and defaults to accuracy. Loss is minimized, and accuracy, precision, recall, and F1 are maximized. Precision, recall, and F1 are macro averages over the training classes. If scores tie, the earlier checkpoint is kept. The test split is evaluated once after reloading `best.pth`.

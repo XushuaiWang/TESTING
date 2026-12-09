@@ -161,8 +161,10 @@ class PatchMTSC(nn.Module):
             nn.Dropout(config['dropout']),
         )
 
-        self.MPNN1 = GraphConvpoolMPNN_block_v6(patch_width)
-        self.MPNN2 = GraphConvpoolMPNN_block_v6(patch_width)
+        mpnn_order = config.get('mpnn_order', 3)
+        temperature = config.get('graph_temperature', 0.2)
+        self.MPNN1 = GraphConvpoolMPNN_block_v6(patch_width, k=mpnn_order, temperature=temperature)
+        self.MPNN2 = GraphConvpoolMPNN_block_v6(patch_width, k=mpnn_order, temperature=temperature)
         self.pap = PAP(1, config['pap_dropout'])
         self.out = nn.Linear(emb_size * 2 * patch_width, num_classes)
 
@@ -204,65 +206,69 @@ class PatchMTSC(nn.Module):
         return out
 
 
-class Dot_Graph_Construction_weights(nn.Module):
-    def __init__(self, input_dim):
+class CosineGraphConstruction(nn.Module):
+    def __init__(self, input_dim, temperature):
         super().__init__()
+        if not 0 < temperature < float('inf'):
+            raise ValueError('Graph temperature must be positive and finite.')
         self.mapping = nn.Linear(input_dim, input_dim)
+        self.temperature = temperature
 
     def forward(self, node_features):
-        node_features = self.mapping(node_features)
-        node_features_1 = torch.transpose(node_features, 1, 2)
+        projected = self.mapping(node_features)
+        limits = torch.finfo(projected.dtype)
+        normalized = F.normalize(projected, dim=-1, eps=max(1e-12, limits.tiny))
+        similarity = torch.bmm(normalized, normalized.transpose(1, 2))
+        diagonal = torch.eye(similarity.size(-1), device=similarity.device, dtype=torch.bool)
+        # Center on the strongest neighbor before temperature scaling to keep logits stable.
+        max_neighbor = similarity.masked_fill(diagonal, limits.min).amax(dim=-1, keepdim=True)
+        inverse_temperature = 1.0 / max(self.temperature, limits.tiny)
+        logits = (similarity - max_neighbor) * inverse_temperature
+        neighbors = logits.masked_fill(diagonal, limits.min).softmax(dim=-1)
+        return neighbors + diagonal
 
-        Adj = torch.bmm(node_features, node_features_1)
-
-        eyes_like = torch.eye(Adj.size(-1), device=Adj.device, dtype=Adj.dtype)
-        eyes_like_inf = eyes_like * 1e8
-        Adj = F.leaky_relu(Adj - eyes_like_inf)
-        Adj = F.softmax(Adj, dim=-1)
-        Adj = Adj + eyes_like
-
-        return Adj
 
 class MPNN_mk_v2(nn.Module):
     def __init__(self, input_dimension, outpuut_dinmension, k):
-        super(MPNN_mk_v2, self).__init__()
-        self.way_multi_field = 'sum'
+        super().__init__()
+        if k < 1:
+            raise ValueError('MPNN order must be a positive integer.')
         self.k = k
-        theta = []
-        for kk in range(self.k):
-            theta.append(nn.Linear(input_dimension, outpuut_dinmension))
-        self.theta = nn.ModuleList(theta)
+        self.theta = nn.ModuleList(nn.Linear(input_dimension, outpuut_dinmension) for _ in range(k))
         self.bn1 = nn.BatchNorm1d(outpuut_dinmension)
+        self.register_load_state_dict_pre_hook(self._load_lower_order_weights)
 
-    def forward(self, X, A):
-        GCN_output_ = []
-        for kk in range(self.k):
-            if kk == 0:
-                A_ = A
-            else:
-                A_ = torch.bmm(A_,A)
-            out_k = self.theta[kk](torch.bmm(A_,X))
-            GCN_output_.append(out_k)
+    @staticmethod
+    def _load_lower_order_weights(module, state_dict, prefix, *args):
+        if prefix + 'theta.0.weight' not in state_dict:
+            return
+        for order in range(module.k - 1, 0, -1):
+            weight = f'{prefix}theta.{order}.weight'
+            bias = f'{prefix}theta.{order}.bias'
+            if weight in state_dict or bias in state_dict:
+                break
+            projection = module.theta[order]
+            state_dict[weight] = torch.zeros_like(projection.weight)
+            state_dict[bias] = torch.zeros_like(projection.bias)
 
-        if self.way_multi_field == 'cat':
-            GCN_output_ = torch.cat(GCN_output_, -1)
-
-        elif self.way_multi_field == 'sum':
-            GCN_output_ = sum(GCN_output_)
-
-        GCN_output_ = torch.transpose(GCN_output_, -1, -2)
-        GCN_output_ = self.bn1(GCN_output_)
-        GCN_output_ = torch.transpose(GCN_output_, -1, -2)
-
-        return F.leaky_relu(GCN_output_)
+    def forward(self, nodes, adjacency):
+        messages = torch.bmm(adjacency, nodes)
+        output = self.theta[0](messages)
+        if self.k > 1:
+            degrees = adjacency.sum(dim=-1, keepdim=True)
+            transition = adjacency / degrees.clamp_min(torch.finfo(adjacency.dtype).eps)
+            for order in range(1, self.k):
+                messages = torch.bmm(transition, messages)
+                output = output + self.theta[order](messages)
+        return F.leaky_relu(self.bn1(output.transpose(1, 2)).transpose(1, 2))
 
 
 class GraphConvpoolMPNN_block_v6(nn.Module):
-    def __init__(self, embedding_size):
+    def __init__(self, embedding_size, k=1, temperature=0.2):
         super().__init__()
-        self.graph_construction = Dot_Graph_Construction_weights(embedding_size)
+        self.graph_construction = CosineGraphConstruction(embedding_size, temperature)
         self.BN = nn.BatchNorm1d(embedding_size)
-        self.MPNN = MPNN_mk_v2(embedding_size, embedding_size, k=1)
+        self.MPNN = MPNN_mk_v2(embedding_size, embedding_size, k=k)
 
     def forward(self, x):
         adjacency = self.graph_construction(x)

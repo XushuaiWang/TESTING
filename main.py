@@ -40,7 +40,7 @@ def build_parser():
     parser = argparse.ArgumentParser(description='Train and evaluate PatchMTSC.')
     parser.add_argument('--data_path', type=Path, default=Path('Dataset/UEA'),
                         choices=(Path('Dataset/UEA'), Path('Dataset/Segmentation')))
-    parser.add_argument('--single_dataset', default='JapaneseVowels', help='Dataset name')
+    parser.add_argument('--single_dataset', default='Libras', help='Dataset name')
     parser.add_argument('--runs_number', type=boolean, default=False, help='Run every dataset (True or False)')
     parser.add_argument('--output_dir', type=Path, default=Path('Results'), help='Experiment output root')
     parser.add_argument('--normalize', '--Norm', dest='Norm', nargs='?', const=True, default=False, type=boolean,
@@ -52,13 +52,17 @@ def build_parser():
     parser.add_argument('--dim_ff', type=positive_int, default=128, help='Feed-forward layer width')
     parser.add_argument('--d_model_patch', type=positive_int, default=16, help='Patch embedding width')
     parser.add_argument('--num_heads', type=positive_int, default=8, help='Number of attention heads')
-    parser.add_argument('--patch_len', type=positive_int, default=32, help='Patch length')
-    parser.add_argument('--stride', type=positive_int, default=16, help='Patch stride')
+    parser.add_argument('--patch_len', type=positive_int, default=16, help='Patch length')
+    parser.add_argument('--stride', type=positive_int, default=8, help='Patch stride')
     parser.add_argument('--padding_patch', choices=('end', 'None'), default='end', help='Patch padding mode')
     parser.add_argument('--Fix_pos_encode', choices=('tAPE', 'Learn', 'None'), default='tAPE')
     parser.add_argument('--Rel_pos_encode', choices=('eRPE', 'Vector', 'None'), default='eRPE')
     parser.add_argument('--dropout', type=float, default=0.3, help='Transformer dropout rate')
     parser.add_argument('--pap_dropout', type=float, default=0.0, help='Patch pooling dropout rate')
+    parser.add_argument('--mpnn_order', type=positive_int, default=2,
+                        help='Maximum message-passing order in each PatchMTSC MPNN branch')
+    parser.add_argument('--graph_temperature', type=float, default=0.3,
+                        help='Temperature for cosine graph weights in both MPNN branches')
 
     parser.add_argument('--epochs', type=positive_int, default=100, help='Number of training epochs')
     parser.add_argument('--batch_size', type=positive_int, default=16)
@@ -152,6 +156,8 @@ def main():
         parser.error('--seed must be between 0 and 2**32 - 1')
     if not 0 < args.lr < float('inf'):
         parser.error('--lr must be positive')
+    if not 0 < args.graph_temperature < float('inf'):
+        parser.error('--graph_temperature must be positive and finite')
     if not 0 <= args.dropout < 1 or not 0 <= args.pap_dropout < 1:
         parser.error('dropout rates must be in [0, 1)')
 
