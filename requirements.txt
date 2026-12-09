@@ -3,5 +3,4 @@ pandas==2.2.3
 requests==2.32.5
 scikit-learn==1.6.1
 sktime==0.38.5
-tensorboard==2.21.0
 torch==2.8.0

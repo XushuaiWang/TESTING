@@ -1,12 +1,14 @@
 import csv
 import logging
 import math
+from os import link
+from shutil import copyfile
 
 import numpy as np
 import torch
 from torch.nn import functional as F
-from torch.utils.tensorboard import SummaryWriter
 
+from experiment_results import atomic_output
 from Models.analysis import classification_metrics
 from Models.utils import save_model
 
@@ -77,14 +79,11 @@ def train_runner(config, model, train_loader, val_loader, optimizer, device, run
     columns = ['epoch', 'train_loss', 'train_accuracy', 'val_loss', 'val_accuracy',
                'val_precision', 'val_recall', 'val_f1']
 
-    with (run_dir / 'history.csv').open('w', newline='', encoding='utf-8') as history, \
-            SummaryWriter(str(run_dir / 'tensorboard')) as writer:
+    with (run_dir / 'history.csv').open('w', newline='', encoding='utf-8') as history:
         rows = csv.DictWriter(history, fieldnames=columns)
         rows.writeheader()
         for epoch in range(1, config['epochs'] + 1):
             train_metrics = train_epoch(model, train_loader, optimizer, device)
-            for name, value in train_metrics.items():
-                writer.add_scalar(f'train/{name}', value, epoch)
             row = {'epoch': epoch, **{f'train_{key}': value for key, value in train_metrics.items()}}
             logger.info('Epoch %d/%d training loss %.5f, accuracy %.4f',
                         epoch, config['epochs'], train_metrics['loss'], train_metrics['accuracy'])
@@ -93,18 +92,22 @@ def train_runner(config, model, train_loader, val_loader, optimizer, device, run
             improved = False
             if epoch % config['val_interval'] == 0 or epoch == config['epochs']:
                 val_metrics, _ = evaluate(model, val_loader, device, config['num_labels'])
-                for name, value in val_metrics.items():
-                    writer.add_scalar(f'validation/{name}', value, epoch)
                 row.update({f'val_{key}': value for key, value in val_metrics.items()})
                 score = val_metrics[key_metric]
                 improved = score < best_score if key_metric == 'loss' else score > best_score
                 logger.info('Epoch %d validation %s %.5f', epoch, key_metric, score)
 
-            save_model(last_path, epoch, model, optimizer, val_metrics, key_metric)
             if improved:
                 save_model(best_path, epoch, model, optimizer, val_metrics, key_metric)
+                with atomic_output(last_path) as path:
+                    try:
+                        link(best_path, path)
+                    except OSError:
+                        copyfile(best_path, path)
                 best_score = score
                 logger.info('Saved best checkpoint at epoch %d', epoch)
+            else:
+                save_model(last_path, epoch, model, optimizer, val_metrics, key_metric)
 
             rows.writerow(row)
             history.flush()

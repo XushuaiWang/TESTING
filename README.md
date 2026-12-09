@@ -12,13 +12,11 @@ From the repository root, use a native arm64 Python 3.11 environment.
 ```sh
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements-macos.txt
+python -m pip install -r requirements.txt
 python main.py --datasets Libras --epochs 1
 ```
 
 On Apple Silicon, the default `--device auto` uses MPS when available and CPU otherwise. Use `--device mps` to require Apple GPU acceleration or `--device cpu` to force CPU training. Results and checkpoints are saved under `Results/`.
-
-On other platforms, install the shared dependencies with `python -m pip install -r requirements.txt`.
 
 ## Datasets
 
@@ -54,18 +52,18 @@ Validation runs every `--val_interval` epochs and at the final epoch. `--key_met
 Results/UEA/<dataset>/<YYYYMMDD-HHMMSS-id>/
 ├── configuration.json
 ├── run_status.json
-├── summary.csv
 ├── history.csv
 ├── metrics.json
 ├── predictions.csv
 ├── confusion_matrix.csv
-├── checkpoints/
-│   ├── best.pth
-│   └── last.pth
-└── tensorboard/
+└── checkpoints/
+    ├── best.pth
+    └── last.pth
 ```
 
-Each dataset gets its own experiment directory under `--output_dir`. Runs using `Dataset/Segmentation` are saved under `Results/Segmentation/`. The experiment ID contains the local start time and a suffix to distinguish simultaneous runs. Each `run_status.json` records the status of the batch and its dataset. If training stops early, completed datasets retain their summaries, and each remaining dataset has its status recorded. Each completed row includes validation and test metrics, sample counts, parameter count, and elapsed time. Training time includes validation and checkpoint saves. The confusion matrix uses true labels as rows and predictions as columns. Both checkpoints record their epoch and optimizer state.
+Each dataset gets its own experiment directory under `--output_dir`. Runs using `Dataset/Segmentation` are saved under `Results/Segmentation/`. The experiment ID contains the local start time and a suffix to distinguish simultaneous runs. `run_status.json` stores the batch status. It includes `dataset_status` when the dataset state differs from the batch state, such as when a dataset finishes before the rest of the batch.
+
+`history.csv` stores per-epoch metrics. `metrics.json` stores the selected epoch, its validation and test metrics, sample counts, parameter count, and timing. Training time includes validation and checkpoint saves. The confusion matrix uses true labels as rows and predictions as columns. Both checkpoints include their epoch and optimizer state. When the latest epoch is also the best, the two paths share one checkpoint on filesystems that support hard links.
 
 Rebuild the cross-run summary from the saved artifacts without starting training.
 
@@ -73,7 +71,7 @@ Rebuild the cross-run summary from the saved artifacts without starting training
 python main.py --summarize_results --output_dir Results
 ```
 
-`Results/experiments.csv` lists one row per run and dataset with the status, model settings, validation and test metrics, and relative paths to the artifacts. It also reads historical results saved in the older `Results/<archive>/<run-id>/<dataset>/` layout. Fields unavailable in their saved artifacts are left blank. The summary can be regenerated after new runs or after moving experiment folders.
+`Results/experiments.csv` lists one row per run and dataset with the status, model settings, validation and test metrics, and relative paths to the artifacts. It reads metrics from `metrics.json` and also supports historical `summary.csv` files and the older `Results/<archive>/<run-id>/<dataset>/` layout. Fields unavailable in the saved artifacts are left blank. The summary can be regenerated after new runs or after moving experiment folders.
 
 The old `--data_path_part`, `--print_interval`, `--console`, `--weight_decay`, `--moving_window`, `--graph_stride`, `--pool_choice`, `--affine`, `--subtract_last`, `--d_model`, `--individual`, `--head_dropout`, and `--enc_in` options were removed because they did not affect the active training or model behavior.
 

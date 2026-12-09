@@ -48,11 +48,14 @@ def save_csv(path, columns, rows):
         writer.writerows(rows)
 
 
-def summary_row(metrics):
+def summary_row(metrics, key_metric=None):
     row = {name: metrics[name] for name in SUMMARY_COLUMNS if name in metrics}
+    selection_metric = metrics.get('selection_metric', key_metric)
+    if selection_metric is not None:
+        row['selection_metric'] = selection_metric
     validation = metrics.get('validation')
-    if isinstance(validation, dict) and metrics.get('selection_metric') in validation:
-        row['best_val_score'] = validation[metrics['selection_metric']]
+    if isinstance(validation, dict) and selection_metric in validation:
+        row['best_val_score'] = validation[selection_metric]
     for split, key in (('val', 'validation'), ('test', 'test')):
         values = metrics.get(key)
         if isinstance(values, dict):
@@ -114,8 +117,15 @@ def _experiment_rows(output_dir, run_dir, dataset_name=None):
         record = dataset_states.get(dataset, {})
         if not isinstance(record, dict):
             record = {}
+        dataset_status = record.get('status', 'incomplete')
+        error = record.get('error')
+        if dataset_name is not None and 'datasets' not in state:
+            dataset_status = state.get('dataset_status', state.get('status', 'incomplete'))
+            if dataset_status in ('failed', 'interrupted'):
+                error = state.get('error')
         metrics = _read_json(dataset_dir / 'metrics.json')
         completed = dataset in summary or metrics.get('status') == 'completed'
+        completed = completed or ('best_epoch' in metrics and isinstance(metrics.get('test'), dict))
         dataset_config = _read_json(dataset_dir / 'configuration.json') if dataset_dir != run_dir else config
         merged_config = {**config, **dataset_config}
         row = {name: merged_config.get(name) for name in CONFIG_COLUMNS}
@@ -123,16 +133,16 @@ def _experiment_rows(output_dir, run_dir, dataset_name=None):
             archive=archive,
             run_id=run_dir.name,
             dataset=dataset,
-            dataset_status='completed' if completed else record.get('status', 'incomplete'),
+            dataset_status='completed' if completed else dataset_status,
             started_at=state.get('started_at'),
             finished_at=state.get('finished_at'),
             artifact_dir=dataset_dir.relative_to(output_dir).as_posix(),
-            error=record.get('error'),
+            error=error,
             run_error=state.get('error'),
         )
         if completed:
             row.update({name: value for name, value in summary.get(dataset, {}).items() if name in SUMMARY_COLUMNS})
-            row.update(summary_row(metrics))
+            row.update(summary_row(metrics, row.get('selection_metric') or merged_config.get('key_metric')))
             row['dataset'] = dataset
         checkpoint = dataset_dir / 'checkpoints' / 'best.pth'
         if checkpoint.is_file():

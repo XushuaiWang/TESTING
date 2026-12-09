@@ -13,7 +13,7 @@ from sklearn.preprocessing import LabelEncoder
 from torch.utils.data import DataLoader
 
 from Dataset.uea_archive import dataset_names
-from experiment_results import SUMMARY_COLUMNS, atomic_output, save_csv, save_json, summarize_experiments, summary_row
+from experiment_results import atomic_output, save_json, summarize_experiments
 from Models.model import model_factory, count_parameters
 from Models.optimizers import RAdam
 from Models.utils import load_model
@@ -101,9 +101,9 @@ def select_datasets(data_root, requested):
     return list(dict.fromkeys(names))
 
 
-def run_dataset(config, dataset, device, run_dir):
+def run_dataset(config, device, run_dir):
     started = perf_counter()
-    config = dict(config, dataset=dataset, data_dir=str(Path(config['data_path']) / dataset))
+    dataset = config['dataset']
     logger.info('Loading %s', dataset)
     data = Data_Loader(config)
     splits = ('train', 'val', 'test')
@@ -158,10 +158,7 @@ def run_dataset(config, dataset, device, run_dir):
     with atomic_output(run_dir / 'confusion_matrix.csv') as path:
         pd.DataFrame(matrix, index=pd.Index(class_names, name='true_label'), columns=class_names).to_csv(path)
     metrics = {
-        'dataset': dataset,
-        'status': 'completed',
         'best_epoch': best['epoch'],
-        'selection_metric': best['selection_metric'],
         'validation': best['validation'],
         'test': test_metrics,
         'parameter_count': parameter_count,
@@ -172,26 +169,29 @@ def run_dataset(config, dataset, device, run_dir):
     }
     save_json(run_dir / 'metrics.json', metrics)
     logger.info('%s test loss %.5f, accuracy %.4f', dataset, test_metrics['loss'], test_metrics['accuracy'])
-    return summary_row(metrics)
 
 
 def timestamp():
     return datetime.now().astimezone().isoformat(timespec='seconds')
 
 
-def save_run_status(run_dir, run_status, dataset, record):
-    save_json(run_dir / 'run_status.json', dict(run_status, datasets={dataset: record}))
+def save_run_status(run_dir, run_status, dataset_status):
+    record = dict(run_status)
+    if dataset_status != record['status']:
+        record['dataset_status'] = dataset_status
+    save_json(run_dir / 'run_status.json', record)
 
 
 def run_experiment(config, datasets, archive_dir):
     started_at = datetime.now().astimezone()
     run_id = f'{started_at:%Y%m%d-%H%M%S}-{uuid4().hex[:8]}'
-    config = dict(config, datasets=datasets)
-    states = {dataset: {'status': 'pending'} for dataset in datasets}
+    data_root = Path(config['data_path'])
+    cli_fields = ('data_path', 'output_dir', 'datasets', 'runs_number', 'summarize_results')
+    config = {name: value for name, value in config.items() if name not in cli_fields}
+    states = dict.fromkeys(datasets, 'pending')
     run_status = {
         'status': 'running',
         'started_at': started_at.isoformat(timespec='seconds'),
-        'finished_at': None,
     }
     run_dirs = {}
 
@@ -201,29 +201,27 @@ def run_experiment(config, datasets, archive_dir):
             run_dir = archive_dir / dataset / run_id
             run_dir.mkdir(parents=True)
             run_dirs[dataset] = run_dir
-            save_run_status(run_dir, run_status, dataset, states[dataset])
-            save_json(run_dir / 'configuration.json', dict(config, dataset=dataset))
-            save_csv(run_dir / 'summary.csv', SUMMARY_COLUMNS, [])
+            save_run_status(run_dir, run_status, states[dataset])
 
         device = Initialization(config)
         config['actual_device'] = str(device)
 
         for dataset, run_dir in run_dirs.items():
             active = dataset
-            states[dataset] = {'status': 'running'}
-            save_run_status(run_dir, run_status, dataset, states[dataset])
-            row = run_dataset(config, dataset, device, run_dir)
-            save_csv(run_dir / 'summary.csv', SUMMARY_COLUMNS, [row])
-            states[dataset] = {'status': 'completed'}
+            states[dataset] = 'running'
+            save_run_status(run_dir, run_status, states[dataset])
+            dataset_config = dict(config, dataset=dataset, data_dir=str(data_root / dataset))
+            run_dataset(dataset_config, device, run_dir)
+            states[dataset] = 'completed'
             active = None
-            save_run_status(run_dir, run_status, dataset, states[dataset])
+            save_run_status(run_dir, run_status, states[dataset])
             logger.info('Saved %s results to %s', dataset, run_dir)
     except (Exception, KeyboardInterrupt) as error:
         status = 'interrupted' if isinstance(error, KeyboardInterrupt) else 'failed'
         description = f'{type(error).__name__}: {error}' if str(error) else type(error).__name__
         run_status.update(status=status, error=description)
         if active is not None:
-            states[active] = {'status': status, 'error': description}
+            states[active] = status
         raise
     else:
         run_status['status'] = 'completed'
@@ -231,11 +229,14 @@ def run_experiment(config, datasets, archive_dir):
         run_status['finished_at'] = timestamp()
         for dataset, run_dir in run_dirs.items():
             try:
-                save_run_status(run_dir, run_status, dataset, states[dataset])
+                save_run_status(run_dir, run_status, states[dataset])
+                config_path = run_dir / 'configuration.json'
+                if not config_path.is_file():
+                    save_json(config_path, dict(config, dataset=dataset, data_dir=str(data_root / dataset)))
             except OSError:
                 if run_status['status'] == 'completed':
                     raise
-                logger.exception('Could not write experiment status to %s', run_dir)
+                logger.exception('Could not finalize experiment files in %s', run_dir)
 
 
 def main():
