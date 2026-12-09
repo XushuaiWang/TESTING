@@ -41,9 +41,8 @@ def build_parser():
     parser = argparse.ArgumentParser(description='Train and evaluate PatchMTSC.')
     parser.add_argument('--data_path', type=Path, default=Path('Dataset/UEA'),
                         choices=(Path('Dataset/UEA'), Path('Dataset/Segmentation')))
-    parser.add_argument('--datasets', nargs='+', metavar='NAME',
+    parser.add_argument('--datasets', nargs='+', metavar='NAME', default=['Epilepsy'],
                         help='Dataset names separated by spaces or commas, or all')
-    parser.add_argument('--single_dataset', default='Epilepsy', help='Default dataset when --datasets is omitted')
     parser.add_argument('--runs_number', type=boolean, default=False,
                         help='Run every dataset when --datasets is omitted (True or False)')
     parser.add_argument('--output_dir', type=Path, default=Path('Results'), help='Experiment output root')
@@ -54,12 +53,12 @@ def build_parser():
     parser.add_argument('--val_ratio', type=float, default=0.2, help='Fraction of UEA training data for validation')
 
     parser.add_argument('--Net_Type', choices=('T', 'C-T'), default='C-T', help='Transformer or PatchMTSC')
-    parser.add_argument('--emb_size', type=positive_int, default=64, help='Embedding width')
+    parser.add_argument('--emb_size', type=positive_int, default=16, help='Embedding width')
     parser.add_argument('--dim_ff', type=positive_int, default=128, help='Feed-forward layer width')
     parser.add_argument('--d_model_patch', type=positive_int, default=16, help='Patch embedding width')
-    parser.add_argument('--num_heads', type=positive_int, default=4, help='Number of attention heads')
+    parser.add_argument('--num_heads', type=positive_int, default=8, help='Number of attention heads')
     parser.add_argument('--patch_len', type=positive_int, default=16, help='Patch length')
-    parser.add_argument('--stride', type=positive_int, default=4, help='Patch stride')
+    parser.add_argument('--stride', type=positive_int, default=8, help='Patch stride')
     parser.add_argument('--padding_patch', choices=('end', 'None'), default='end', help='Patch padding mode')
     parser.add_argument('--Fix_pos_encode', choices=('tAPE', 'Learn', 'None'), default='tAPE')
     parser.add_argument('--Rel_pos_encode', choices=('eRPE', 'Vector', 'None'), default='eRPE')
@@ -73,7 +72,7 @@ def build_parser():
     parser.add_argument('--lr', type=float, default=1e-3, help='Learning rate')
     parser.add_argument('--val_interval', type=positive_int, default=1,
                         help='Validate at this interval and at the final epoch')
-    parser.add_argument('--key_metric', choices=('loss', 'accuracy', 'precision', 'recall', 'f1'), default='loss',
+    parser.add_argument('--key_metric', choices=('loss', 'accuracy'), default='loss',
                         help='Validation metric for selecting the best checkpoint')
     parser.add_argument('--device', choices=('auto', 'mps', 'cpu', 'cuda'), default='auto',
                         help='Auto uses CUDA or MPS when available, otherwise CPU')
@@ -83,7 +82,7 @@ def build_parser():
 
 
 def select_datasets(data_root, requested):
-    names = [name.strip() for name in requested]
+    names = [name.strip() for token in requested for name in token.split(',')]
     if any(not name or name in ('.', '..') or '/' in name or '\\' in name for name in names):
         raise ValueError('Use non-empty dataset names without path separators')
 
@@ -256,10 +255,9 @@ def main():
         parser.error('dropout rates must be in [0, 1)')
 
     data_root = args.data_path
-    if args.datasets is not None:
-        requested = [name for token in args.datasets for name in token.split(',')]
-    else:
-        requested = ['all'] if args.runs_number else [args.single_dataset]
+    # argparse reuses the default list only when --datasets is omitted.
+    use_all = args.runs_number and args.datasets is parser.get_default('datasets')
+    requested = ['all'] if use_all else args.datasets
     try:
         datasets = select_datasets(data_root, requested)
     except ValueError as error:

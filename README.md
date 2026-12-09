@@ -34,7 +34,7 @@ You can also use `--datasets Libras,JapaneseVowels`. Named datasets run in the o
 
 With the default `--data_path Dataset/UEA`, `all` selects the 30 indexed UEA datasets plus any additional complete local UEA datasets. With `--data_path Dataset/Segmentation`, `all` selects the dataset subdirectories under that path.
 
-The existing `--single_dataset NAME` and `--runs_number True` options still work. `--datasets` takes precedence when provided. With no dataset selection options, training uses `Epilepsy`.
+To set the datasets for `python main.py`, edit the `--datasets` default list in `main.py`. Set it to `['Epilepsy']` for one dataset, `['Libras', 'JapaneseVowels']` for multiple datasets, or `['all']` for the entire archive. An explicit dataset selection overrides this default. The `--runs_number True` option selects all datasets when `--datasets` is omitted.
 
 PatchMTSC downloads missing UEA files from the [TSML archive on Zenodo](https://zenodo.org/records/24281548). It saves new datasets under `Dataset/UEA/<name>/` and also reads the legacy `Dataset/UEA/Multivariate_ts/<name>/` layout. The raw cache keeps the original train and test labels. Each run creates a stratified validation split from the official training set using `--val_ratio` and `--seed`. Use `--normalize` to normalize all three splits using statistics from the training split. A legacy `.npy` cache can be used if the original `.ts` files are unavailable. Restore the `.ts` files to recover the original class names and unnormalized values.
 
@@ -48,7 +48,7 @@ Each branch aggregates orders 1 through `--mpnn_order`. Starting with the first-
 
 ## Training and results
 
-Validation runs every `--val_interval` epochs and at the final epoch. `--key_metric` selects the best validation checkpoint. Loss is minimized, and accuracy, precision, recall, and F1 are maximized. Precision, recall, and F1 are macro averages over the training classes. If scores tie, the earlier checkpoint is kept. The test split is evaluated once after reloading `best.pth`.
+Validation runs every `--val_interval` epochs and at the final epoch. `--key_metric loss` (the default) selects the checkpoint with the lowest validation loss. `--key_metric accuracy` selects the checkpoint with the highest validation accuracy. If scores tie, the earlier checkpoint is kept. The test split is evaluated once after reloading `best.pth`. The results also report precision, recall, and F1 as macro averages over the training classes.
 
 ```text
 Results/UEA/<dataset>/<YYYYMMDD-HHMMSS-id>/
