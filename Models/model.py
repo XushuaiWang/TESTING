@@ -162,9 +162,8 @@ class PatchMTSC(nn.Module):
         )
 
         mpnn_order = config.get('mpnn_order', 3)
-        temperature = config.get('graph_temperature', 0.2)
-        self.MPNN1 = GraphConvpoolMPNN_block_v6(patch_width, k=mpnn_order, temperature=temperature)
-        self.MPNN2 = GraphConvpoolMPNN_block_v6(patch_width, k=mpnn_order, temperature=temperature)
+        self.MPNN1 = GraphConvpoolMPNN_block_v6(patch_width, k=mpnn_order)
+        self.MPNN2 = GraphConvpoolMPNN_block_v6(patch_width, k=mpnn_order)
         self.pap = PAP(1, config['pap_dropout'])
         self.out = nn.Linear(emb_size * 2 * patch_width, num_classes)
 
@@ -206,26 +205,24 @@ class PatchMTSC(nn.Module):
         return out
 
 
-class CosineGraphConstruction(nn.Module):
-    def __init__(self, input_dim, temperature):
+class Dot_Graph_Construction_weights(nn.Module):
+    def __init__(self, input_dim):
         super().__init__()
-        if not 0 < temperature < float('inf'):
-            raise ValueError('Graph temperature must be positive and finite.')
         self.mapping = nn.Linear(input_dim, input_dim)
-        self.temperature = temperature
 
     def forward(self, node_features):
-        projected = self.mapping(node_features)
-        limits = torch.finfo(projected.dtype)
-        normalized = F.normalize(projected, dim=-1, eps=max(1e-12, limits.tiny))
-        similarity = torch.bmm(normalized, normalized.transpose(1, 2))
-        diagonal = torch.eye(similarity.size(-1), device=similarity.device, dtype=torch.bool)
-        # Center on the strongest neighbor before temperature scaling to keep logits stable.
-        max_neighbor = similarity.masked_fill(diagonal, limits.min).amax(dim=-1, keepdim=True)
-        inverse_temperature = 1.0 / max(self.temperature, limits.tiny)
-        logits = (similarity - max_neighbor) * inverse_temperature
-        neighbors = logits.masked_fill(diagonal, limits.min).softmax(dim=-1)
-        return neighbors + diagonal
+        node_features = self.mapping(node_features)
+        node_features_1 = torch.transpose(node_features, 1, 2)
+
+        Adj = torch.bmm(node_features, node_features_1)
+
+        eyes_like = torch.eye(Adj.size(-1), device=Adj.device, dtype=Adj.dtype)
+        eyes_like_inf = eyes_like * 1e8
+        Adj = F.leaky_relu(Adj - eyes_like_inf)
+        Adj = F.softmax(Adj, dim=-1)
+        Adj = Adj + eyes_like
+
+        return Adj
 
 
 class MPNN_mk_v2(nn.Module):
@@ -264,9 +261,9 @@ class MPNN_mk_v2(nn.Module):
 
 
 class GraphConvpoolMPNN_block_v6(nn.Module):
-    def __init__(self, embedding_size, k=1, temperature=0.2):
+    def __init__(self, embedding_size, k=1):
         super().__init__()
-        self.graph_construction = CosineGraphConstruction(embedding_size, temperature)
+        self.graph_construction = Dot_Graph_Construction_weights(embedding_size)
         self.BN = nn.BatchNorm1d(embedding_size)
         self.MPNN = MPNN_mk_v2(embedding_size, embedding_size, k=k)
 

@@ -38,8 +38,6 @@ PatchMTSC uses three parallel width-3 temporal convolutions with dilation rates 
 
 ## Multi-order MPNN
 
-Both MPNN branches build a graph from the cosine similarities of projected patch nodes. Neighbor weights use a row-wise softmax of cosine similarity divided by `--graph_temperature` (default 0.2), and a unit self-loop is added after normalization. Set a smaller positive temperature to concentrate weight on more similar neighbors.
-
 Each branch aggregates orders 1 through `--mpnn_order`. Starting with the first-order messages, each higher order propagates the previous messages through the row-normalized adjacency. The branch sums independently projected messages from all orders before patch average pooling. Use `--mpnn_order 1` for the first-order model. Loading a lower-order checkpoint initializes the extra projections to zero.
 
 ## Training and results
