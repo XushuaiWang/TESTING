@@ -13,7 +13,7 @@ From the repository root, use a native arm64 Python 3.11 environment.
 python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-macos.txt
-python main.py --single_dataset Libras --epochs 1
+python main.py --datasets Libras --epochs 1
 ```
 
 On Apple Silicon, the default `--device auto` uses MPS when available and CPU otherwise. Use `--device mps` to require Apple GPU acceleration or `--device cpu` to force CPU training. Results and checkpoints are saved under `Results/`.
@@ -22,15 +22,21 @@ On other platforms, install the shared dependencies with `python -m pip install 
 
 ## Datasets
 
-Run training from the repository root and select a UEA dataset by name.
+Run training from the repository root. Use `--datasets` with one name, several names, or `all`.
 
 ```sh
-python main.py --single_dataset Libras
+python main.py --datasets Libras
+python main.py --datasets Libras JapaneseVowels
+python main.py --datasets all
 ```
 
-PatchMTSC downloads missing UEA files from the [TSML archive on Zenodo](https://zenodo.org/records/24281548). It saves new datasets under `Dataset/UEA/<name>/` and also reads the legacy `Dataset/UEA/Multivariate_ts/<name>/` layout. The raw cache keeps the original train and test labels. Each run creates a stratified validation split from the official training set using `--val_ratio` and `--seed`. Use `--normalize` to normalize all three splits using statistics from the training split. A legacy `.npy` cache can be used if the original `.ts` files are unavailable. Restore the `.ts` files to recover the original class names and unnormalized values.
+You can also use `--datasets Libras,JapaneseVowels`. Named datasets run in the order entered, and each name runs once per invocation. The selected datasets share an experiment ID and save their results in their own dataset directories.
 
-With `--runs_number True`, the program processes all 30 UEA datasets and downloads each one as it is needed.
+With the default `--data_path Dataset/UEA`, `all` selects the 30 indexed UEA datasets plus any additional complete local UEA datasets. With `--data_path Dataset/Segmentation`, `all` selects the dataset subdirectories under that path.
+
+The existing `--single_dataset NAME` and `--runs_number True` options still work. `--datasets` takes precedence when provided. With no dataset selection options, training uses `Epilepsy`.
+
+PatchMTSC downloads missing UEA files from the [TSML archive on Zenodo](https://zenodo.org/records/24281548). It saves new datasets under `Dataset/UEA/<name>/` and also reads the legacy `Dataset/UEA/Multivariate_ts/<name>/` layout. The raw cache keeps the original train and test labels. Each run creates a stratified validation split from the official training set using `--val_ratio` and `--seed`. Use `--normalize` to normalize all three splits using statistics from the training split. A legacy `.npy` cache can be used if the original `.ts` files are unavailable. Restore the `.ts` files to recover the original class names and unnormalized values.
 
 ## Temporal CNN
 
@@ -42,25 +48,32 @@ Each branch aggregates orders 1 through `--mpnn_order`. Starting with the first-
 
 ## Training and results
 
-Validation runs every `--val_interval` epochs and at the final epoch. `--key_metric` selects the best validation checkpoint and defaults to accuracy. Loss is minimized, and accuracy, precision, recall, and F1 are maximized. Precision, recall, and F1 are macro averages over the training classes. If scores tie, the earlier checkpoint is kept. The test split is evaluated once after reloading `best.pth`.
+Validation runs every `--val_interval` epochs and at the final epoch. `--key_metric` selects the best validation checkpoint. Loss is minimized, and accuracy, precision, recall, and F1 are maximized. Precision, recall, and F1 are macro averages over the training classes. If scores tie, the earlier checkpoint is kept. The test split is evaluated once after reloading `best.pth`.
 
 ```text
-Results/<archive>/<run-id>/
+Results/UEA/<dataset>/<YYYYMMDD-HHMMSS-id>/
 ├── configuration.json
+├── run_status.json
 ├── summary.csv
-└── <dataset>/
-    ├── configuration.json
-    ├── history.csv
-    ├── metrics.json
-    ├── predictions.csv
-    ├── confusion_matrix.csv
-    ├── checkpoints/
-    │   ├── best.pth
-    │   └── last.pth
-    └── tensorboard/
+├── history.csv
+├── metrics.json
+├── predictions.csv
+├── confusion_matrix.csv
+├── checkpoints/
+│   ├── best.pth
+│   └── last.pth
+└── tensorboard/
 ```
 
-Each invocation creates a new run directory under `--output_dir`. The summary has one row per completed dataset. Per-dataset files record the effective configuration, per-epoch metrics, the selected validation and test scores, and one prediction per test sample. The confusion matrix uses true labels as rows and predictions as columns. Both checkpoints record their epoch and optimizer state.
+Each dataset gets its own experiment directory under `--output_dir`. Runs using `Dataset/Segmentation` are saved under `Results/Segmentation/`. The experiment ID contains the local start time and a suffix to distinguish simultaneous runs. Each `run_status.json` records the status of the batch and its dataset. If training stops early, completed datasets retain their summaries, and each remaining dataset has its status recorded. Each completed row includes validation and test metrics, sample counts, parameter count, and elapsed time. Training time includes validation and checkpoint saves. The confusion matrix uses true labels as rows and predictions as columns. Both checkpoints record their epoch and optimizer state.
+
+Rebuild the cross-run summary from the saved artifacts without starting training.
+
+```sh
+python main.py --summarize_results --output_dir Results
+```
+
+`Results/experiments.csv` lists one row per run and dataset with the status, model settings, validation and test metrics, and relative paths to the artifacts. It also reads historical results saved in the older `Results/<archive>/<run-id>/<dataset>/` layout. Fields unavailable in their saved artifacts are left blank. The summary can be regenerated after new runs or after moving experiment folders.
 
 The old `--data_path_part`, `--print_interval`, `--console`, `--weight_decay`, `--moving_window`, `--graph_stride`, `--pool_choice`, `--affine`, `--subtract_last`, `--d_model`, `--individual`, `--head_dropout`, and `--enc_in` options were removed because they did not affect the active training or model behavior.
 

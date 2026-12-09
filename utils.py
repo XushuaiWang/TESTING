@@ -1,4 +1,3 @@
-import json
 import logging
 from pathlib import Path
 
@@ -9,10 +8,6 @@ from torch.utils.data import Dataset
 from Dataset import load_segment_data, load_UEA_data
 
 logger = logging.getLogger(__name__)
-
-
-def save_json(path, data):
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + '\n', encoding='utf-8')
 
 
 def Initialization(config):
