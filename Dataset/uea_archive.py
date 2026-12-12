@@ -45,13 +45,12 @@ def _split_files(dataset_dir):
     return tuple(dataset_dir / f'{dataset_dir.name}_{split}.ts' for split in ('TRAIN', 'TEST'))
 
 
-def _has_local_data(dataset_dir):
-    name = dataset_dir.name
-    return (
-        (dataset_dir / f'{name}.raw.npz').is_file()
-        or (dataset_dir / f'{name}.npy').is_file()
-        or all(path.is_file() for path in _split_files(dataset_dir))
-    )
+def _has_local_data(dataset_dir, *, require_ts=False):
+    if not require_ts:
+        name = dataset_dir.name
+        if (dataset_dir / f'{name}.raw.npz').is_file() or (dataset_dir / f'{name}.npy').is_file():
+            return True
+    return all(path.is_file() for path in _split_files(dataset_dir))
 
 
 def dataset_names(root):
@@ -63,16 +62,16 @@ def dataset_names(root):
     return sorted(names)
 
 
-def ensure_dataset(dataset_dir):
+def ensure_dataset(dataset_dir, *, require_ts=False):
     """Return the local directory, downloading only missing splits when needed."""
     dataset_dir = Path(dataset_dir)
-    if _has_local_data(dataset_dir):
+    if _has_local_data(dataset_dir, require_ts=require_ts):
         return dataset_dir
 
     name = dataset_dir.name
     if dataset_dir.parent.name != 'Multivariate_ts':
         legacy_dir = dataset_dir.parent / 'Multivariate_ts' / name
-        if _has_local_data(legacy_dir):
+        if _has_local_data(legacy_dir, require_ts=require_ts):
             return legacy_dir
         if legacy_dir.is_dir() and not dataset_dir.exists():
             dataset_dir = legacy_dir

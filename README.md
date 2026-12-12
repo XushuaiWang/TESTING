@@ -36,6 +36,14 @@ To set the datasets for `python main.py`, edit the `--datasets` default list in 
 
 PatchMTSC downloads missing UEA files from the [TSML archive on Zenodo](https://zenodo.org/records/24281548). It saves new datasets under `Dataset/UEA/<name>/` and also reads the legacy `Dataset/UEA/Multivariate_ts/<name>/` layout. The raw cache keeps the original train and test labels. Each run creates a stratified validation split from the official training set using `--val_ratio` and `--seed`. Use `--normalize` to normalize all three splits using statistics from the training split. A legacy `.npy` cache can be used if the original `.ts` files are unavailable. Restore the `.ts` files to recover the original class names and unnormalized values.
 
+To download the original training and test files for all 30 UEA datasets before training, run the following command from the repository root.
+
+```sh
+python download_uea.py
+```
+
+The script skips existing `.ts` files and attempts the remaining datasets even if a download fails. Run it again to fetch the missing files after a failure or interruption.
+
 ## Temporal CNN
 
 PatchMTSC uses three parallel width-3 temporal convolutions with dilation rates of 1, 2, and 4, giving receptive fields of 3, 5, and 9 time steps. The branches share the `4 × emb_size` output channels and concatenate their features before batch normalization, GELU, and cross-channel convolution. Train new checkpoints for this architecture because its temporal convolution weights use a different layout.
@@ -45,6 +53,8 @@ PatchMTSC uses three parallel width-3 temporal convolutions with dilation rates 
 Each branch aggregates orders 1 through `--mpnn_order`. Starting with the first-order messages, each higher order propagates the previous messages through the row-normalized adjacency. The branch sums independently projected messages from all orders before patch average pooling. Use `--mpnn_order 1` for the first-order model. Loading a lower-order checkpoint initializes the extra projections to zero.
 
 ## Training and results
+
+Set the patch step size with `--patch_stride` (default `4`).
 
 Validation runs every `--val_interval` epochs and at the final epoch. `--key_metric loss` (the default) selects the checkpoint with the lowest validation loss. `--key_metric accuracy` selects the checkpoint with the highest validation accuracy. If scores tie, the earlier checkpoint is kept. The test split is evaluated once after reloading `best.pth`. The results also report precision, recall, and F1 as macro averages over the training classes.
 

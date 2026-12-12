@@ -17,7 +17,7 @@ SUMMARY_COLUMNS = (
 )
 CONFIG_COLUMNS = (
     'actual_device', 'seed', 'Net_Type', 'epochs', 'batch_size', 'lr', 'val_ratio', 'Norm',
-    'emb_size', 'dim_ff', 'd_model_patch', 'num_heads', 'patch_len', 'stride',
+    'emb_size', 'dim_ff', 'd_model_patch', 'num_heads', 'patch_len', 'patch_stride',
     'padding_patch', 'Fix_pos_encode', 'Rel_pos_encode', 'dropout', 'pap_dropout', 'mpnn_order',
 )
 EXPERIMENT_COLUMNS = (
@@ -80,6 +80,13 @@ def _read_json(path):
     return {}
 
 
+def _read_config(path):
+    config = _read_json(path)
+    if 'stride' in config:
+        config.setdefault('patch_stride', config['stride'])
+    return config
+
+
 def _read_summary(path):
     try:
         with path.open(newline='', encoding='utf-8') as file:
@@ -93,7 +100,7 @@ def _read_summary(path):
 
 
 def _experiment_rows(output_dir, run_dir, dataset_name=None):
-    config = _read_json(run_dir / 'configuration.json')
+    config = _read_config(run_dir / 'configuration.json')
     state = _read_json(run_dir / 'run_status.json')
     summary = _read_summary(run_dir / 'summary.csv')
     dataset_states = state.get('datasets')
@@ -126,7 +133,7 @@ def _experiment_rows(output_dir, run_dir, dataset_name=None):
         metrics = _read_json(dataset_dir / 'metrics.json')
         completed = dataset in summary or metrics.get('status') == 'completed'
         completed = completed or ('best_epoch' in metrics and isinstance(metrics.get('test'), dict))
-        dataset_config = _read_json(dataset_dir / 'configuration.json') if dataset_dir != run_dir else config
+        dataset_config = _read_config(dataset_dir / 'configuration.json') if dataset_dir != run_dir else config
         merged_config = {**config, **dataset_config}
         row = {name: merged_config.get(name) for name in CONFIG_COLUMNS}
         row.update(

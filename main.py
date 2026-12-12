@@ -41,7 +41,7 @@ def build_parser():
     parser = argparse.ArgumentParser(description='Train and evaluate PatchMTSC.')
     parser.add_argument('--data_path', type=Path, default=Path('Dataset/UEA'),
                         choices=(Path('Dataset/UEA'), Path('Dataset/Segmentation')))
-    parser.add_argument('--datasets', nargs='+', metavar='NAME', default=['Epilepsy'],
+    parser.add_argument('--datasets', nargs='+', metavar='NAME', default=['EthanolConcentration'],
                         help='Dataset names separated by spaces or commas, or all')
     parser.add_argument('--runs_number', type=boolean, default=False,
                         help='Run every dataset when --datasets is omitted (True or False)')
@@ -53,18 +53,18 @@ def build_parser():
     parser.add_argument('--val_ratio', type=float, default=0.2, help='Fraction of UEA training data for validation')
 
     parser.add_argument('--Net_Type', choices=('T', 'C-T'), default='C-T', help='Transformer or PatchMTSC')
-    parser.add_argument('--emb_size', type=positive_int, default=16, help='Embedding width')
+    parser.add_argument('--emb_size', type=positive_int, default=64, help='Embedding width')
     parser.add_argument('--dim_ff', type=positive_int, default=128, help='Feed-forward layer width')
     parser.add_argument('--d_model_patch', type=positive_int, default=16, help='Patch embedding width')
     parser.add_argument('--num_heads', type=positive_int, default=8, help='Number of attention heads')
-    parser.add_argument('--patch_len', type=positive_int, default=16, help='Patch length')
-    parser.add_argument('--stride', type=positive_int, default=8, help='Patch stride')
+    parser.add_argument('--patch_len', type=positive_int, default=8, help='Patch length')
+    parser.add_argument('--patch_stride', type=positive_int, default=4, help='Patch stride')
     parser.add_argument('--padding_patch', choices=('end', 'None'), default='end', help='Patch padding mode')
     parser.add_argument('--Fix_pos_encode', choices=('tAPE', 'Learn', 'None'), default='tAPE')
     parser.add_argument('--Rel_pos_encode', choices=('eRPE', 'Vector', 'None'), default='eRPE')
     parser.add_argument('--dropout', type=float, default=0.1, help='Transformer dropout rate')
     parser.add_argument('--pap_dropout', type=float, default=0.0, help='Patch pooling dropout rate')
-    parser.add_argument('--mpnn_order', type=positive_int, default=2,
+    parser.add_argument('--mpnn_order', type=positive_int, default=3,
                         help='Maximum message-passing order in each PatchMTSC MPNN branch')
 
     parser.add_argument('--epochs', type=positive_int, default=100, help='Number of training epochs')

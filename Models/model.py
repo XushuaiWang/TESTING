@@ -112,15 +112,15 @@ class PatchMTSC(nn.Module):
         self.Rel_pos_encode = config['Rel_pos_encode']
 
         self.patch_len = config['patch_len']
-        self.stride = config['stride']
+        self.patch_stride = config['patch_stride'] if 'patch_stride' in config else config['stride']
         self.padding_patch = config['padding_patch']
         padded_length = seq_len
         if self.padding_patch == 'end':
-            self.padding_patch_layer = nn.ReplicationPad1d((0, self.stride))
-            padded_length += self.stride
+            self.padding_patch_layer = nn.ReplicationPad1d((0, self.patch_stride))
+            padded_length += self.patch_stride
         if self.patch_len > padded_length:
             raise ValueError(f'Patch length {self.patch_len} exceeds the padded sequence length {padded_length}.')
-        patch_num = (padded_length - self.patch_len) // self.stride + 1
+        patch_num = (padded_length - self.patch_len) // self.patch_stride + 1
 
         temporal_channels = emb_size * 4
         self.embed_layer = nn.Sequential(
@@ -173,7 +173,7 @@ class PatchMTSC(nn.Module):
         x_src = self.embed_layer2(x_src).squeeze(2)
         if self.padding_patch == 'end':
             x_src = self.padding_patch_layer(x_src)
-        x_src = x_src.unfold(dimension=-1, size=self.patch_len, step=self.stride)
+        x_src = x_src.unfold(dimension=-1, size=self.patch_len, step=self.patch_stride)
         n_vars = x_src.shape[1]
         x_src = torch.reshape(x_src, (x_src.shape[0] * x_src.shape[1], x_src.shape[2], x_src.shape[3]))
         # Materialize overlapping patch views before the linear layer on MPS.
